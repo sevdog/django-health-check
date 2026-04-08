@@ -31,11 +31,14 @@ class Ping(HealthCheck):
         default=datetime.timedelta(seconds=1), repr=False
     )
     limit: int | None = dataclasses.field(default=None, repr=False)
+    destination: list[str] | None = dataclasses.field(default=None, repr=False)
 
     def run(self):
         try:
             ping_result = self.app.control.ping(
-                timeout=self.timeout.total_seconds(), limit=self.limit
+                destination=self.destination,
+                timeout=self.timeout.total_seconds(),
+                limit=self.limit,
             )
         except OSError as e:
             raise ServiceUnavailable("IOError") from e
@@ -59,6 +62,12 @@ class Ping(HealthCheck):
             yield worker
 
     def check_active_queues(self, *active_workers):
+        if self.destination is not None:
+            inactive_workers = set(self.destination) - set(active_workers)
+            if inactive_workers:
+                raise ServiceUnavailable(
+                    f"Celery workers {inactive_workers} did not respond"
+                )
         try:
             defined_queues = {queue.name for queue in self.app.conf.task_queues}
         except TypeError:

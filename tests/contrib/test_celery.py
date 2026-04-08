@@ -158,3 +158,33 @@ class TestCelery:
 
         result = await check.get_result()
         assert result.error is None
+
+    @pytest.mark.asyncio
+    async def test_check_status__destination_unreachable(self):
+        """Raise ServiceUnavailable when real app receives no response from a configured destination."""
+        default_queue = Queue("default", routing_key="default")
+        celery_app.conf.task_queues = [default_queue]
+        celery_app.conf.task_default_queue = "default"
+
+        check = CeleryPingHealthCheck(app=celery_app, destination=["celery@worker1", "celery@worker2"])
+
+        # Mock the control methods directly on the app before get_result runs
+        mock_ping = mock.MagicMock(return_value=[{"celery@worker1": {"ok": "pong"}}])
+        mock_inspect_obj = mock.MagicMock()
+        mock_inspect_obj.active_queues.return_value = {
+            "celery@worker1": [{"name": "default"}]
+        }
+        mock_inspect = mock.MagicMock(return_value=mock_inspect_obj)
+
+        original_ping = check.app.control.ping
+        original_inspect = check.app.control.inspect
+
+        try:
+            check.app.control.ping = mock_ping
+            check.app.control.inspect = mock_inspect
+
+            result = await check.get_result()
+            assert isinstance(result.error, ServiceUnavailable)
+        finally:
+            check.app.control.ping = original_ping
+            check.app.control.inspect = original_inspect
